@@ -1,0 +1,123 @@
+import bpy
+
+# (nombre en el panel, icono, nombre del modelo en la escena, mínimo, máximo)
+OBJETOS = [
+    ("Árbol",    'MESH_CONE',      "Arbol",    1,  1),
+    ("Luces",    'LIGHT',          "Luces",    1,  2),
+    ("Estrella", 'MESH_ICOSPHERE', "Estrella", 1,  1),
+    ("Bolas",    'MESH_UVSPHERE',  "Bolas",    15, 40),
+    ("Regalos",  'MESH_CUBE',      "Regalo1",  3,  7),
+]
+
+# Diccionario para buscar rápido: {"Árbol": ("Arbol_modelo", 1, 2), ...}
+DATOS = {nombre: (modelo, minimo, maximo)
+         for nombre, icono, modelo, minimo, maximo in OBJETOS}
+
+
+def contar(escena, nombre):
+    """Cuenta cuántas copias de este tipo hay en la escena"""
+    return sum(1 for obj in escena.objects if obj.get("inv_tipo") == nombre)
+
+
+class AnadirObjeto(bpy.types.Operator):
+    """Añade una copia del modelo en la misma posición que el original"""
+
+    bl_idname = "object.anadir_navidad"
+    bl_label = "Añadir objeto de Navidad"
+    bl_options = {"REGISTER", "UNDO"}
+
+    tipo: bpy.props.StringProperty()
+
+    def execute(self, context):
+        # 1. Datos del botón pulsado
+        datos = DATOS.get(self.tipo)
+        if datos is None:
+            return {"CANCELLED"}
+        nombre_modelo, minimo, maximo = datos
+
+        # 2. Si ya hemos llegado al máximo, no añadimos más
+        actual = contar(context.scene, self.tipo)
+        if actual >= maximo:
+            self.report({"WARNING"}, f"Máximo alcanzado: {maximo} de {self.tipo}")
+            return {"CANCELLED"}
+
+        # 3. Buscamos el modelo en la escena
+        modelo = bpy.data.objects.get(nombre_modelo)
+        if modelo is None:
+            self.report({"ERROR"}, f"No encuentro el objeto '{nombre_modelo}'")
+            return {"CANCELLED"}
+
+        # 4. Copiamos y enlazamos a la colección activa
+        nuevo = modelo.copy()
+        context.collection.objects.link(nuevo)
+        nuevo.name = self.tipo
+
+        # 5. Etiqueta para poder contarlo después
+        nuevo["inv_tipo"] = self.tipo
+
+        # 6. Misma posición, rotación y escala que el original
+        nuevo.parent = None
+        nuevo.matrix_world = modelo.matrix_world.copy()
+        nuevo.hide_viewport = False
+        nuevo.hide_set(False)
+
+        # 7. Lo dejamos seleccionado y activo
+        for obj in context.selected_objects:
+            obj.select_set(False)
+        nuevo.select_set(True)
+        context.view_layer.objects.active = nuevo
+
+        return {"FINISHED"}
+
+
+class PanelNavidad(bpy.types.Panel):
+    bl_label = "Inventario"
+    bl_idname = "VIEW3D_PT_navidad"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Navidad"
+
+    def draw(self, context):
+        layout = self.layout
+
+        for nombre, icono, modelo, minimo, maximo in OBJETOS:
+            actual = contar(context.scene, nombre)
+
+            caja = layout.box()
+            caja.label(text=nombre)
+
+            fila = caja.row()
+
+            # Columna izquierda: aquí irá la imagen
+            col_imagen = fila.column()
+            col_imagen.scale_y = 3
+            col_imagen.label(text="", icon=icono)
+
+            # Columna derecha: mín/máx, actual y botón
+            col = fila.column(align=True)
+            col.label(text=f"Mín {minimo}    Máx {maximo}")
+
+            fila_actual = col.row()
+            fila_actual.alert = actual < minimo or actual > maximo   # rojo si no cumple
+            fila_actual.label(text=f"Actual: {actual}")
+
+            boton = col.operator("object.anadir_navidad", text="Añadir", icon='ADD')
+            boton.tipo = nombre
+
+
+# --- Registro ---
+clases = (AnadirObjeto, PanelNavidad)
+
+def register():
+    for c in clases:
+        bpy.utils.register_class(c)
+
+def unregister():
+    for c in reversed(clases):
+        bpy.utils.unregister_class(c)
+
+try:
+    unregister()
+except RuntimeError:
+    pass
+register()
